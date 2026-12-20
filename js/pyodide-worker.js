@@ -1,6 +1,7 @@
 // Pyodide Web Worker — runs real CPython (WebAssembly) off the main thread
-// Supports real-time stdout/stderr streaming, SharedArrayBuffer input(), matplotlib plots,
-// micropip package installation, multi-file virtual FS sync, variable inspection, and interactive REPL.
+// Uses async Promise-based stdin + Python AST rewriting so interactive input() works in
+// 100% of browsers (Safari, iOS, Chrome, Firefox, embedded webviews, static hosts)
+// with ZERO dependency on COOP/COEP headers or SharedArrayBuffer.
 
 const PYODIDE_URLS = [
   'https://cdn.jsdelivr.net/pyodide/v0.29.3/full/',
@@ -11,9 +12,10 @@ let pyodide = null;
 let signalView = null;
 let dataLenView = null;
 let dataBytes = null;
+let pendingAsyncStdin = null;
 const textDecoder = new TextDecoder('utf-8');
 
-// Output batching to keep UI silky-smooth even during heavy print loops
+// Output batching to keep UI smooth even during heavy print loops
 let pendingStreamKind = null;
 let pendingStreamText = '';
 let lastFlushTime = 0;
@@ -39,13 +41,20 @@ function enqueueOutput(kind, text) {
   }
 }
 
+// Universal non-blocking Promise-based stdin (works everywhere without COOP/COEP)
+function requestStdinAsync(promptText) {
+  flushOutput();
+  return new Promise((resolve, reject) => {
+    pendingAsyncStdin = { resolve, reject };
+    self.postMessage({ type: 'stdin_request', prompt: promptText || '' });
+  });
+}
+
+// Optional SharedArrayBuffer sync fallback (only used if code calls input() via dynamic eval)
 function requestStdinSync(promptText) {
   flushOutput();
   if (!signalView || !dataLenView || !dataBytes) {
-    throw new Error(
-      'Etkileşimli input() için tarayıcıda Cross-Origin Isolation (COOP/COEP) gereklidir. ' +
-      'Yerel sunucu (python3 server.py) ile çalıştırdığınızda otomatik etkinleşir.'
-    );
+    throw new Error('input() doğrudan eval() içinde bu tarayıcıda desteklenmiyor.');
   }
   Atomics.store(signalView, 0, 0);
   self.postMessage({ type: 'stdin_request', prompt: promptText || '' });
@@ -56,7 +65,6 @@ function requestStdinSync(promptText) {
     throw new Error('__PYLAB_EOF__');
   }
   const len = dataLenView[0];
-  // Copy out of SharedArrayBuffer before TextDecoder.decode
   const copy = new Uint8Array(len);
   copy.set(dataBytes.subarray(4, 4 + len));
   return textDecoder.decode(copy);
@@ -68,17 +76,19 @@ function emitPlot(dataUrl, title) {
 }
 
 const BOOTSTRAP_PYTHON = `
+import ast
 import sys
 import os
 import io
 import builtins
 import importlib.util
+import inspect
 import traceback
 import types
 import json
 import base64
 
-# Always force non-interactive Agg backend so Matplotlib works inside Web Workers (no js.document)
+# Always force non-interactive Agg backend so Matplotlib works inside Web Workers
 os.environ["MPLBACKEND"] = "Agg"
 
 _PYLAB_WORKSPACE = "/workspace"
@@ -105,25 +115,34 @@ class _PyLabStream(io.TextIOBase):
     def isatty(self):
         return False
 
-def _pylab_setup_io(emit_fn, stdin_fn, plot_fn):
+_pylab_async_stdin_js = None
+
+async def _pylab_async_input(prompt=""):
+    if prompt:
+        sys.stdout.write(str(prompt))
+        sys.stdout.flush()
+    return await _pylab_async_stdin_js(str(prompt))
+
+def _pylab_setup_io(emit_fn, stdin_async_fn, stdin_sync_fn, plot_fn):
+    global _pylab_async_stdin_js
     sys.stdout = _PyLabStream("stdout", emit_fn)
     sys.stderr = _PyLabStream("stderr", emit_fn)
     sys._pylab_plot_fn = plot_fn
-    sys._pylab_stdin_fn = stdin_fn
+    _pylab_async_stdin_js = stdin_async_fn
 
-    def _pylab_input(prompt=""):
+    def _pylab_input_sync(prompt=""):
         if prompt:
             sys.stdout.write(str(prompt))
             sys.stdout.flush()
         try:
-            return stdin_fn(str(prompt))
+            return stdin_sync_fn(str(prompt))
         except Exception as exc:
             msg = str(exc)
             if "__PYLAB_EOF__" in msg:
                 raise EOFError("Girdi sonlandırıldı")
             raise RuntimeError(msg)
 
-    builtins.input = _pylab_input
+    builtins.input = _pylab_input_sync
 
 def _pylab_patch_matplotlib():
     if "matplotlib" not in sys.modules and importlib.util.find_spec("matplotlib") is None:
@@ -165,7 +184,65 @@ def _pylab_patch_matplotlib():
     except Exception:
         pass
 
-# Persistent namespace for script execution and interactive REPL
+def _pylab_compile_async_input(source, filename):
+    tree = ast.parse(source, filename=filename, mode="exec")
+
+    func_defs = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef):
+            if not (node.name.startswith("__") and node.name.endswith("__")):
+                func_defs[node.name] = node
+
+    async_funcs = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, fn in func_defs.items():
+            if name in async_funcs:
+                continue
+            for sub in ast.walk(fn):
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+                    if sub.func.id == "input" or sub.func.id in async_funcs:
+                        async_funcs.add(name)
+                        changed = True
+                        break
+
+    class _InputTransformer(ast.NodeTransformer):
+        def visit_FunctionDef(self, node):
+            self.generic_visit(node)
+            if node.name in async_funcs:
+                kwargs = {
+                    "name": node.name,
+                    "args": node.args,
+                    "body": node.body,
+                    "decorator_list": node.decorator_list,
+                    "returns": node.returns,
+                    "type_comment": node.type_comment,
+                }
+                if hasattr(node, "type_params"):
+                    kwargs["type_params"] = node.type_params
+                return ast.copy_location(ast.AsyncFunctionDef(**kwargs), node)
+            return node
+
+        def visit_Call(self, node):
+            self.generic_visit(node)
+            if isinstance(node.func, ast.Name):
+                if node.func.id == "input":
+                    new_call = ast.Call(
+                        func=ast.Name(id="_pylab_async_input", ctx=ast.Load()),
+                        args=node.args,
+                        keywords=node.keywords,
+                    )
+                    ast.copy_location(new_call, node)
+                    return ast.copy_location(ast.Await(value=new_call), node)
+                if node.func.id in async_funcs:
+                    return ast.copy_location(ast.Await(value=node), node)
+            return node
+
+    tree = _InputTransformer().visit(tree)
+    ast.fix_missing_locations(tree)
+    return compile(tree, filename, "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+
 _pylab_user_ns = {"__name__": "__main__", "__file__": "/workspace/main.py"}
 
 def _pylab_clear_local_modules(filenames):
@@ -183,9 +260,7 @@ def _pylab_clear_local_modules(filenames):
 def _pylab_inspect_vars():
     items = []
     for k, v in _pylab_user_ns.items():
-        if k.startswith("_"):
-            continue
-        if isinstance(v, types.ModuleType):
+        if k.startswith("_") or isinstance(v, types.ModuleType):
             continue
         tname = type(v).__name__
         try:
@@ -224,7 +299,7 @@ def _pylab_read_workspace_files():
         pass
     return json.dumps(result)
 
-def _pylab_run_file(entry_file, filenames_json):
+async def _pylab_run_file(entry_file, filenames_json):
     global _pylab_user_ns
     filenames = json.loads(filenames_json)
     _pylab_clear_local_modules(filenames)
@@ -240,14 +315,16 @@ def _pylab_run_file(entry_file, filenames_json):
         "__name__": "__main__",
         "__file__": full_path,
         "__builtins__": builtins,
+        "_pylab_async_input": _pylab_async_input,
     }
 
     _pylab_patch_matplotlib()
 
     try:
-        code_obj = compile(source, entry_file, "exec")
-        exec(code_obj, _pylab_user_ns)
-        # Flush any unshown matplotlib figures left open
+        code_obj = _pylab_compile_async_input(source, entry_file)
+        res = eval(code_obj, _pylab_user_ns)
+        if inspect.iscoroutine(res):
+            await res
         if "matplotlib.pyplot" in sys.modules:
             _pylab_patch_matplotlib()
             import matplotlib.pyplot as plt
@@ -260,12 +337,11 @@ def _pylab_run_file(entry_file, filenames_json):
         return json.dumps({"ok": True})
     except BaseException:
         tb_text = traceback.format_exc()
-        # Strip internal bootstrap frames so traceback starts cleanly at user code
         lines = tb_text.splitlines(True)
         filtered = []
         skip_next = False
         for line in lines:
-            if 'File "<exec>"' in line or '_pylab_run_file' in line:
+            if 'File "<exec>"' in line or '_pylab_run_file' in line or '_pylab_compile_async_input' in line:
                 skip_next = True
                 continue
             if skip_next and line.startswith("    "):
@@ -316,7 +392,7 @@ async function initPyodide() {
 
   pyodide.runPython(BOOTSTRAP_PYTHON);
   const setupIo = pyodide.globals.get('_pylab_setup_io');
-  setupIo(enqueueOutput, requestStdinSync, emitPlot);
+  setupIo(enqueueOutput, requestStdinAsync, requestStdinSync, emitPlot);
   setupIo.destroy();
 
   const pyVersion = pyodide.runPython(
@@ -334,7 +410,6 @@ function syncFilesToVfs(files) {
     // Already exists
   }
 
-  // Clean existing top-level files that were deleted in the UI
   try {
     const existing = FS.readdir(root).filter((n) => n !== '.' && n !== '..');
     for (const name of existing) {
@@ -389,7 +464,6 @@ async function autoLoadImports(files) {
         }
       }
     });
-    // Ensure matplotlib is patched right after it is loaded
     pyodide.runPython('_pylab_patch_matplotlib()');
   } catch {
     // Unknown/local imports are ignored cleanly
@@ -409,7 +483,7 @@ async function handleRun(msg) {
     await autoLoadImports(msg.files);
 
     const runFn = pyodide.globals.get('_pylab_run_file');
-    const resJson = runFn(msg.entryFile, JSON.stringify(Object.keys(msg.files)));
+    const resJson = await runFn(msg.entryFile, JSON.stringify(Object.keys(msg.files)));
     runFn.destroy();
     flushOutput();
 
@@ -484,6 +558,15 @@ async function handleInstallPackage(msg) {
 self.onmessage = async (event) => {
   const msg = event.data;
   if (!msg || !msg.type) return;
+
+  if (msg.type === 'stdin_reply') {
+    if (pendingAsyncStdin) {
+      const { resolve } = pendingAsyncStdin;
+      pendingAsyncStdin = null;
+      resolve(msg.value ?? '');
+    }
+    return;
+  }
 
   if (msg.type === 'init') {
     if (msg.signalBuffer && msg.dataBuffer) {

@@ -76,7 +76,7 @@ export class PythonRunner {
       this.dataBuffer = null;
     }
 
-    this.worker = new Worker('js/pyodide-worker.js');
+    this.worker = new Worker('js/pyodide-worker.js?v=3');
     this.worker.onmessage = (event) => this.handleWorkerMessage(event.data);
     this.worker.onerror = (err) => {
       this.isRunning = false;
@@ -279,6 +279,12 @@ export class PythonRunner {
       return;
     }
 
+    // Primary universal path: resolve async input() Promise in Web Worker (no COOP/COEP needed)
+    if (this.worker) {
+      this.worker.postMessage({ type: 'stdin_reply', value });
+    }
+
+    // Secondary sync path if SharedArrayBuffer fallback is waiting
     if (this.signalView && this.dataLenView && this.dataBytes) {
       const encoded = new TextEncoder().encode(value);
       const maxLen = this.dataBytes.length - 4;

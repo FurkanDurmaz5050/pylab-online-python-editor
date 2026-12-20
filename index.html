@@ -10,28 +10,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" crossorigin="anonymous" />
-  <link rel="stylesheet" href="styles/main.css" />
+  <link rel="stylesheet" href="styles/main.css?v=3" />
   <script>
-    // Enable Cross-Origin Isolation on static hosts (like GitHub Pages) for interactive input()
-    if (!window.crossOriginIsolated && window.isSecureContext && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./coi-serviceworker.js').then((reg) => {
-        const reloadOnce = () => {
-          if (!window.crossOriginIsolated && !sessionStorage.getItem('pylab_coi_reloaded')) {
-            sessionStorage.setItem('pylab_coi_reloaded', '1');
-            window.location.reload();
-          }
-        };
-        if (reg.active && !navigator.serviceWorker.controller) {
-          reloadOnce();
-        } else {
-          reg.addEventListener('updatefound', () => {
-            const worker = reg.installing;
-            if (!worker) return;
-            worker.addEventListener('statechange', () => {
-              if (worker.state === 'activated') reloadOnce();
-            });
-          });
-        }
+    // Clean up any legacy COI service worker from older builds; async input() no longer needs COOP/COEP
+    if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((r) => r.unregister());
       }).catch(() => {});
     }
   </script>
@@ -189,6 +173,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js?v=3"></script>
 </body>
 </html>
