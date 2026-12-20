@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PyLab — Online Python Editör</title>
+  <meta name="description" content="Tarayıcıda çalışan modern, çoklu dosyalı, grafik ve paket destekli online Python editörü." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='a' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2338bdf8'/%3E%3Cstop offset='1' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3ClinearGradient id='b' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23fbbf24'/%3E%3Cstop offset='1' stop-color='%23f59e0b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='%230d1117'/%3E%3Cpath d='M15.8 6c-3.9 0-3.7 1.7-3.7 1.7v1.8h3.8v.6h-5.3S7 9.8 7 13.7s2.3 3.8 2.3 3.8h1.4v-1.9s-.1-2.3 2.2-2.3h3.9s2.1 0 2.1-2V8s.3-2-3.1-2zm-2 1.2a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5z' fill='url(%23a)'/%3E%3Cpath d='M16.2 26c3.9 0 3.7-1.7 3.7-1.7v-1.8h-3.8v-.6h5.3s3.6.3 3.6-3.6-2.3-3.8-2.3-3.8h-1.4v1.9s.1 2.3-2.2 2.3h-3.9s-2.1 0-2.1 2V24s-.3 2 3.1 2zm2-1.2a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5z' fill='url(%23b)'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet" crossorigin="anonymous" />
+  <link rel="stylesheet" href="styles/main.css" />
+  <script>
+    // Enable Cross-Origin Isolation on static hosts (like GitHub Pages) for interactive input()
+    if (!window.crossOriginIsolated && window.isSecureContext && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./coi-serviceworker.js').then((reg) => {
+        const reloadOnce = () => {
+          if (!window.crossOriginIsolated && !sessionStorage.getItem('pylab_coi_reloaded')) {
+            sessionStorage.setItem('pylab_coi_reloaded', '1');
+            window.location.reload();
+          }
+        };
+        if (reg.active && !navigator.serviceWorker.controller) {
+          reloadOnce();
+        } else {
+          reg.addEventListener('updatefound', () => {
+            const worker = reg.installing;
+            if (!worker) return;
+            worker.addEventListener('statechange', () => {
+              if (worker.state === 'activated') reloadOnce();
+            });
+          });
+        }
+      }).catch(() => {});
+    }
+  </script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header / Command Bar -->
+    <header class="topbar" role="banner">
+      <div class="topbar-left">
+        <button id="btn-toggle-sidebar" class="icon-btn" title="Dosya gezginini aç/kapat" aria-label="Dosya gezginini aç/kapat">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
+
+        <div class="brand">
+          <span class="brand-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 32 32">
+              <defs>
+                <linearGradient id="pyBlue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2563eb"/></linearGradient>
+                <linearGradient id="pyGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fcd34d"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
+              </defs>
+              <path d="M15.8 4.5c-4.4 0-4.2 1.9-4.2 1.9v2h4.3v.7h-6S5.8 8.8 5.8 13.2s2.6 4.3 2.6 4.3H10v-2.1s-.1-2.6 2.5-2.6h4.4s2.4 0 2.4-2.3V6.8s.4-2.3-3.5-2.3zm-2.3 1.4a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7z" fill="url(#pyBlue)"/>
+              <path d="M16.2 27.5c4.4 0 4.2-1.9 4.2-1.9v-2h-4.3v-.7h6s4.1.3 4.1-4.1-2.6-4.3-2.6-4.3H22v2.1s.1 2.6-2.5 2.6h-4.4s-2.4 0-2.4 2.3v3.7s-.4 2.3 3.5 2.3zm2.3-1.4a.85.85 0 1 1 0-1.7.85.85 0 0 1 0 1.7z" fill="url(#pyGold)"/>
+            </svg>
+          </span>
+          <div class="brand-text">
+            <span class="brand-name">PyLab</span>
+            <span class="brand-tag">Studio</span>
+          </div>
+        </div>
+
+        <div class="divider-v"></div>
+
+        <!-- Run / Stop controls -->
+        <div class="run-controls">
+          <button id="btn-run" class="btn btn-run" title="Kodu çalıştır (Ctrl/Cmd + Enter)">
+            <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            <span data-i18n="run">Çalıştır</span>
+            <kbd class="kbd" id="run-shortcut-hint">⌘↵</kbd>
+          </button>
+          <button id="btn-stop" class="btn btn-stop" disabled title="Çalışmayı durdur">
+            <svg class="btn-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+            <span data-i18n="stop">Durdur</span>
+          </button>
+        </div>
+
+        <!-- Examples Dropdown -->
+        <div class="dropdown" id="examples-dropdown">
+          <button id="btn-examples" class="btn btn-ghost" aria-haspopup="true" aria-expanded="false">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span data-i18n="examples">Örnekler</span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="dropdown-menu" id="examples-menu" role="menu"></div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <!-- Runtime status pill -->
+        <div id="runtime-badge" class="runtime-badge loading" title="Python çalışma ortamı durumu">
+          <span class="status-dot"></span>
+          <span id="runtime-label">Python yükleniyor…</span>
+        </div>
+
+        <!-- Engine selector (shown only when local server backend is detected) -->
+        <div id="engine-switcher" class="engine-switcher hidden" title="Çalışma motorunu seç">
+          <button class="engine-opt active" data-engine="pyodide">WASM</button>
+          <button class="engine-opt" data-engine="local" data-i18n="localEngine">Yerel</button>
+        </div>
+
+        <button id="btn-packages" class="btn btn-ghost" title="Python paket yöneticisi (micropip)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+          <span class="hide-sm" data-i18n="packages">Paketler</span>
+        </button>
+
+        <button id="btn-share" class="btn btn-ghost" title="Kodu link olarak paylaş">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          <span class="hide-md" data-i18n="share">Paylaş</span>
+        </button>
+
+        <button id="btn-download" class="icon-btn" title="Aktif dosyayı indir">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+
+        <div class="divider-v hide-sm"></div>
+
+        <div class="font-controls hide-sm" title="Yazı boyutu">
+          <button id="btn-font-dec" class="icon-btn sm" aria-label="Yazıyı küçült">A-</button>
+          <button id="btn-font-inc" class="icon-btn sm" aria-label="Yazıyı büyüt">A+</button>
+        </div>
+
+        <button id="btn-layout" class="icon-btn hide-sm" title="Düzeni değiştir (Yan yana / Alt alta)">
+          <svg id="icon-layout" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+        </button>
+
+        <button id="btn-theme" class="icon-btn" title="Tema değiştir (Koyu / Açık)">
+          <svg id="icon-sun" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg id="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        <button id="btn-lang" class="icon-btn lang-btn" title="Dil değiştir / Switch language">TR</button>
+      </div>
+    </header>
+
+    <!-- Main IDE Body -->
+    <div class="workspace" id="workspace">
+      <!-- File Explorer Sidebar -->
+      <aside class="sidebar" id="sidebar" aria-label="Dosyalar">
+        <div class="sidebar-header">
+          <span class="sidebar-title" data-i18n="files">DOSYALAR</span>
+          <div class="sidebar-actions">
+            <button id="btn-new-file" class="icon-btn xs" title="Yeni dosya oluştur">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+            </button>
+            <button id="btn-upload-file" class="icon-btn xs" title="Bilgisayardan dosya yükle">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </button>
+            <input type="file" id="file-upload-input" class="hidden" multiple accept=".py,.txt,.json,.csv,.md" />
+          </div>
+        </div>
+
+        <ul class="file-list" id="file-list" role="listbox"></ul>
+
+        <div class="sidebar-footer">
+          <button id="btn-reset-workspace" class="sidebar-link" title="Varsayılan örneğe dön">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            <span data-i18n="resetWorkspace">Çalışma alanını sıfırla</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Editor & Output Split Area -->
+      <main class="split-container horizontal" id="split-container">
+        <!-- Editor Pane -->
+        <section class="pane editor-pane" id="editor-pane">
+          <div class="tabs-bar">
+            <div class="tabs-list" id="tabs-list" role="tablist"></div>
+            <div class="tabs-actions">
+              <button id="btn-word-wrap" class="icon-btn xs" title="Satır kaydırmayı aç/kapat">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><line x1="3" y1="18" x2="10" y2="18"/></svg>
+              </button>
+              <button id="btn-copy-code" class="icon-btn xs" title="Kodu kopyala">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="editor-host" id="editor-host">
+            <div class="editor-loading" id="editor-loading">
+              <div class="spinner"></div>
+              <span data-i18n="loadingEditor">Editör hazırlanıyor…</span>
+            </div>
+          </div>
+
+          <div class="statusbar">
+            <div class="status-left">
+              <span class="status-item" id="status-file">main.py</span>
+              <span class="status-sep">•</span>
+              <span class="status-item" id="status-cursor">Satır 1, Sütun 1</span>
+            </div>
+            <div class="status-right">
+              <span class="status-item" id="status-exec-time"></span>
+              <span class="status-item">Python 3</span>
+              <span class="status-sep">•</span>
+              <span class="status-item">UTF-8</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Resizable Split Gutter -->
+        <div class="split-gutter" id="split-gutter" role="separator" aria-orientation="vertical" tabindex="0">
+          <div class="gutter-handle"></div>
+        </div>
+
+        <!-- Output Pane -->
+        <section class="pane output-pane" id="output-pane">
+          <div class="output-header">
+            <div class="output-tabs" role="tablist">
+              <button class="output-tab active" data-panel="console" role="tab" aria-selected="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                <span data-i18n="console">Konsol</span>
+              </button>
+              <button class="output-tab" data-panel="plots" role="tab" aria-selected="false">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                <span data-i18n="plots">Grafikler</span>
+                <span class="tab-badge hidden" id="plots-count">0</span>
+              </button>
+              <button class="output-tab" data-panel="variables" role="tab" aria-selected="false">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+                <span data-i18n="variables">Değişkenler</span>
+                <span class="tab-badge hidden" id="vars-count">0</span>
+              </button>
+            </div>
+            <div class="output-actions">
+              <button id="btn-copy-output" class="icon-btn xs" title="Konsol çıktısını kopyala">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button id="btn-clear-output" class="icon-btn xs" title="Çıktıyı temizle">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Console Panel -->
+          <div class="output-panel active" id="panel-console" role="tabpanel">
+            <div class="terminal-output" id="terminal-output" aria-live="polite">
+              <div class="terminal-welcome" id="terminal-welcome">
+                <span class="welcome-accent">PyLab Python Studio</span>
+                <span data-i18n="welcomeHint">Kodu çalıştırmak için "Çalıştır" butonuna basın veya ⌘/Ctrl + Enter kullanın.</span>
+              </div>
+            </div>
+
+            <!-- Inline stdin prompt (shown when Python calls input()) -->
+            <form class="stdin-bar hidden" id="stdin-bar" autocomplete="off">
+              <span class="stdin-indicator">GİRİŞ</span>
+              <input type="text" id="stdin-input" class="stdin-field" placeholder="Değer yazıp Enter'a basın…" />
+              <button type="submit" class="btn btn-sm btn-primary" data-i18n="send">Gönder</button>
+            </form>
+
+            <!-- Interactive REPL input -->
+            <form class="repl-bar" id="repl-bar" autocomplete="off">
+              <span class="repl-prompt" aria-hidden="true">&gt;&gt;&gt;</span>
+              <input type="text" id="repl-input" class="repl-field" placeholder="İnteraktif Python ifadesi yazın (örn: 2**10, dir())…" />
+            </form>
+          </div>
+
+          <!-- Plots Panel -->
+          <div class="output-panel" id="panel-plots" role="tabpanel">
+            <div class="plots-container" id="plots-container">
+              <div class="empty-state" id="plots-empty">
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                <p data-i18n="noPlots">Henüz grafik yok.</p>
+                <span data-i18n="noPlotsHint">Matplotlib ile oluşturduğunuz grafikler (plt.show()) burada görünür.</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Variables Panel -->
+          <div class="output-panel" id="panel-variables" role="tabpanel">
+            <div class="variables-container" id="variables-container">
+              <div class="empty-state" id="vars-empty">
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+                <p data-i18n="noVars">Henüz değişken yok.</p>
+                <span data-i18n="noVarsHint">Kodunuzu çalıştırdıktan sonra tanımlanan değişkenler burada listelenir.</span>
+              </div>
+              <table class="vars-table hidden" id="vars-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="varName">Ad</th>
+                    <th data-i18n="varType">Tür</th>
+                    <th data-i18n="varValue">Değer</th>
+                  </tr>
+                </thead>
+                <tbody id="vars-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Package Manager Modal -->
+  <div class="modal-backdrop hidden" id="packages-modal" role="dialog" aria-modal="true" aria-labelledby="pkg-modal-title">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2 id="pkg-modal-title" data-i18n="pkgTitle">Paket Yöneticisi</h2>
+          <p class="modal-sub" data-i18n="pkgSubtitle">Pyodide &amp; PyPI (micropip) paketlerini tarayıcı ortamına kurun</p>
+        </div>
+        <button class="icon-btn" id="btn-close-packages" aria-label="Kapat">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <form id="pkg-install-form" class="pkg-form">
+          <input type="text" id="pkg-input" class="text-input" placeholder="Paket adı (örn: numpy, sympy, faker)…" required />
+          <button type="submit" id="btn-pkg-install" class="btn btn-primary" data-i18n="install">Kur</button>
+        </form>
+
+        <div class="pkg-section">
+          <div class="pkg-section-title" data-i18n="popularPackages">Popüler Paketler</div>
+          <div class="pkg-chips" id="pkg-chips"></div>
+        </div>
+
+        <div class="pkg-section">
+          <div class="pkg-section-title" data-i18n="installedPackages">Kurulu Paketler</div>
+          <div class="pkg-installed-list" id="pkg-installed-list"></div>
+        </div>
+
+        <div class="pkg-log hidden" id="pkg-log"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- New / Rename File Modal -->
+  <div class="modal-backdrop hidden" id="file-modal" role="dialog" aria-modal="true" aria-labelledby="file-modal-title">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2 id="file-modal-title">Yeni Dosya</h2>
+        <button class="icon-btn" id="btn-close-file-modal" aria-label="Kapat">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form id="file-modal-form" class="modal-body">
+        <label class="field-label" for="file-name-input" data-i18n="fileNameLabel">Dosya adı</label>
+        <input type="text" id="file-name-input" class="text-input" placeholder="ornek.py" autocomplete="off" required />
+        <p class="field-error hidden" id="file-name-error"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="btn-cancel-file-modal" data-i18n="cancel">İptal</button>
+          <button type="submit" class="btn btn-primary" id="btn-confirm-file-modal" data-i18n="save">Kaydet</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Plot Lightbox Modal -->
+  <div class="modal-backdrop hidden" id="plot-lightbox" role="dialog" aria-modal="true">
+    <div class="lightbox-inner">
+      <button class="icon-btn lightbox-close" id="btn-close-lightbox" aria-label="Kapat">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <img id="lightbox-img" alt="Grafik önizleme" />
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
