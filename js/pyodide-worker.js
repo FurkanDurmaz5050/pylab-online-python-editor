@@ -376,10 +376,15 @@ async function autoLoadImports(files) {
 
   if (!combined.trim()) return;
   try {
+    let notifiedLoading = false;
     await pyodide.loadPackagesFromImports(combined, {
       messageCallback: (msg) => {
-        if (msg && msg.startsWith('Loading ')) {
-          enqueueOutput('system', `📦 ${msg}\n`);
+        if (msg && msg.startsWith('Loading ') && !notifiedLoading) {
+          notifiedLoading = true;
+          const label = combined.includes('matplotlib')
+            ? '🎨 Grafik hazırlanıyor…\n'
+            : '📦 Kütüphaneler hazırlanıyor…\n';
+          enqueueOutput('system', label);
           flushOutput();
         }
       }

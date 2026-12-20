@@ -291,7 +291,7 @@ html, body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1.12fr 0.88fr;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
   gap: 14px;
   padding-bottom: 14px;
 }
@@ -617,6 +617,8 @@ html, body {
 }
 
 .plot-item {
+  width: 100%;
+  max-width: 100%;
   background: #ffffff;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -628,6 +630,7 @@ html, body {
 
 .plot-item img {
   width: 100%;
+  max-width: 100%;
   height: auto;
   border-radius: 8px;
   display: block;
@@ -850,7 +853,7 @@ html, body {
   }
 
   .stage {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0;
     padding-bottom: 10px;
   }
