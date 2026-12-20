@@ -1,109 +1,192 @@
-// Unified Python Execution Controller
-// Primary engine: Pyodide (WebAssembly CPython in a Web Worker — works 100% client-side online)
-// Secondary engine (auto-detected when hosted by server.py): Local Python 3 subprocess via SSE
+// Universal Safari-proof Python Runner
+// 1) Primary: Pyodide v0.26.4 inside a Web Worker (fast, stoppable infinite loops)
+// 2) Automatic Fallback (10s watchdog or Worker failure): Pyodide v0.26.4 on Main Thread
+//    so macOS Safari, iOS Safari, and strict WebViews NEVER get stuck on "Hazırlanıyor…".
+
+const PYODIDE_BASE = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
+const WORKER_BOOT_TIMEOUT_MS = 12000;
+
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      if (existing.dataset.loaded === '1') {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error(`Yüklenemedi: ${src}`)), { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => {
+      script.dataset.loaded = '1';
+      resolve();
+    };
+    script.onerror = () => reject(new Error(`Yüklenemedi: ${src}`));
+    document.head.appendChild(script);
+  });
+}
+
+function isSafariOrWebKit() {
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isSafari = /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/i.test(ua);
+  return isIOS || isSafari;
+}
 
 export class PythonRunner {
   constructor(callbacks) {
     this.cb = callbacks;
-    this.engine = 'pyodide'; // 'pyodide' | 'local'
-    this.localAvailable = false;
-    this.localVersion = '';
-    this.wasmVersion = '';
-    this.wasmReady = false;
+    this.mode = 'worker'; // 'worker' | 'main'
+    this.ready = false;
     this.isRunning = false;
 
-    // Pyodide Web Worker + SharedArrayBuffer for synchronous input()
+    // Worker mode state
     this.worker = null;
-    this.signalBuffer = null;
-    this.signalView = null;
-    this.dataBuffer = null;
-    this.dataLenView = null;
-    this.dataBytes = null;
+    this.bootTimer = null;
 
-    // Local SSE session tracking
-    this.localRunId = null;
-    this.localAbort = null;
-
-    this.installedPackages = new Set();
+    // Main-thread fallback state
+    this.mainPyodide = null;
+    this.mainPendingStdin = null;
+    this.mainCancelFlag = false;
   }
 
   async init() {
-    // Check if local server backend is available (fails gracefully on static hosting)
-    const localProbe = this.probeLocalBackend();
-    this.startPyodideWorker();
-    await localProbe;
-  }
+    this.ready = false;
+    this.cb.onStatus?.('loading');
 
-  async probeLocalBackend() {
-    const host = window.location.hostname;
-    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]') {
-      this.localAvailable = false;
+    // On Safari / iOS WebKit, Web Workers frequently stall or hit strict Wasm memory caps;
+    // still try Worker on desktop Chrome/Firefox, and boot Main Thread directly on Safari/iOS
+    // OR automatically fall back to Main Thread if Worker ever stalls > 12s.
+    const forceMain = new URLSearchParams(window.location.search).get('mode') === 'main';
+    if (forceMain || isSafariOrWebKit()) {
+      await this.startMainThreadPyodide();
       return;
     }
-    try {
-      const res = await fetch('/api/health', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && data.ok) {
-        this.localAvailable = true;
-        this.localVersion = data.pythonVersion || '3';
-        this.cb.onLocalAvailable?.(this.localVersion);
-      }
-    } catch {
-      this.localAvailable = false;
+
+    this.startPyodideWorker();
+  }
+
+  clearBootTimer() {
+    if (this.bootTimer) {
+      clearTimeout(this.bootTimer);
+      this.bootTimer = null;
     }
   }
 
   startPyodideWorker() {
+    this.mode = 'worker';
+    this.clearBootTimer();
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;
     }
-    this.wasmReady = false;
-    if (this.engine === 'pyodide') {
-      this.cb.onStatus?.('loading');
+    this.ready = false;
+    this.cb.onStatus?.('loading');
+
+    try {
+      this.worker = new Worker('js/pyodide-worker.js?v=4');
+    } catch {
+      this.startMainThreadPyodide();
+      return;
     }
 
-    if (typeof SharedArrayBuffer !== 'undefined' && self.crossOriginIsolated) {
-      this.signalBuffer = new SharedArrayBuffer(4);
-      this.signalView = new Int32Array(this.signalBuffer);
-      this.dataBuffer = new SharedArrayBuffer(65536);
-      this.dataLenView = new Int32Array(this.dataBuffer, 0, 1);
-      this.dataBytes = new Uint8Array(this.dataBuffer);
-    } else {
-      this.signalBuffer = null;
-      this.signalView = null;
-      this.dataBuffer = null;
-    }
-
-    this.worker = new Worker('js/pyodide-worker.js?v=3');
     this.worker.onmessage = (event) => this.handleWorkerMessage(event.data);
-    this.worker.onerror = (err) => {
-      this.isRunning = false;
-      this.cb.onStderr?.(`Worker hatası: ${err.message || err}\n`);
-      if (this.localAvailable && this.engine === 'pyodide') {
-        this.setEngine('local');
+    this.worker.onerror = () => {
+      if (!this.ready) {
+        this.fallbackToMainThread();
       } else {
-        this.cb.onStatus?.('error');
+        this.isRunning = false;
+        this.cb.onStderr?.('Beklenmeyen bir hata oluştu, motor yenileniyor…\n');
+        this.startPyodideWorker();
       }
     };
 
-    this.worker.postMessage({
-      type: 'init',
-      signalBuffer: this.signalBuffer,
-      dataBuffer: this.dataBuffer
-    });
+    // Watchdog: if Worker stalls silently (e.g. strict WebView), fall back to Main Thread
+    this.bootTimer = setTimeout(() => {
+      if (!this.ready && this.mode === 'worker') {
+        this.fallbackToMainThread();
+      }
+    }, WORKER_BOOT_TIMEOUT_MS);
+
+    this.worker.postMessage({ type: 'init' });
+  }
+
+  fallbackToMainThread() {
+    this.clearBootTimer();
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+    this.startMainThreadPyodide();
+  }
+
+  async startMainThreadPyodide() {
+    this.mode = 'main';
+    this.clearBootTimer();
+    this.ready = false;
+    this.cb.onStatus?.('loading');
+
+    try {
+      await loadScriptOnce('js/python-bootstrap.js?v=4');
+      await loadScriptOnce(`${PYODIDE_BASE}pyodide.js`);
+
+      if (typeof window.loadPyodide !== 'function') {
+        throw new Error('Pyodide yükleyicisi bulunamadı');
+      }
+
+      this.mainPyodide = await window.loadPyodide({ indexURL: PYODIDE_BASE });
+      this.mainPyodide.runPython(globalThis.__PYLAB_BOOTSTRAP_PYTHON__);
+
+      const emit = (kind, text) => {
+        if (!text || this.mainCancelFlag) return;
+        if (kind === 'stderr') this.cb.onStderr?.(text);
+        else if (kind === 'system') this.cb.onSystem?.(text);
+        else this.cb.onStdout?.(text);
+      };
+
+      const stdinAsync = (promptText) =>
+        new Promise((resolve, reject) => {
+          this.mainPendingStdin = { resolve, reject };
+          this.cb.onStdinRequest?.(promptText || '');
+        });
+
+      const stdinSync = () => {
+        throw new Error('input() doğrudan eval() içinde desteklenmiyor.');
+      };
+
+      const emitPlot = (dataUrl, title) => {
+        this.cb.onPlot?.(dataUrl, title || '');
+      };
+
+      const setupIo = this.mainPyodide.globals.get('_pylab_setup_io');
+      setupIo(emit, stdinAsync, stdinSync, emitPlot);
+      setupIo.destroy();
+
+      const pyVersion = this.mainPyodide.runPython(
+        'import sys; f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"'
+      );
+      this.ready = true;
+      this.cb.onStatus?.('ready', pyVersion, 'pyodide');
+    } catch (err) {
+      this.ready = false;
+      this.cb.onStatus?.('error');
+      this.cb.onStderr?.(`Python başlatılamadı: ${err?.message || err}\n`);
+    }
   }
 
   handleWorkerMessage(msg) {
     if (!msg) return;
     switch (msg.type) {
+      case 'booting':
+        break;
       case 'ready':
-        this.wasmReady = true;
-        this.wasmVersion = msg.version || '3.13';
-        if (this.engine === 'pyodide') {
-          this.cb.onStatus?.('ready', this.wasmVersion, 'pyodide');
-        }
+        this.clearBootTimer();
+        this.ready = true;
+        this.cb.onStatus?.('ready', msg.version || '3.12', 'pyodide');
         break;
       case 'stdout':
         this.cb.onStdout?.(msg.text);
@@ -120,247 +203,129 @@ export class PythonRunner {
       case 'plot':
         this.cb.onPlot?.(msg.dataUrl, msg.title);
         break;
-      case 'variables':
-        this.cb.onVariables?.(msg.items || []);
-        break;
-      case 'fs_sync':
-        this.cb.onFsSync?.(msg.files || {});
-        break;
       case 'done':
         this.isRunning = false;
-        this.cb.onStatus?.('ready', this.wasmVersion, 'pyodide');
+        this.cb.onStatus?.('ready', '', 'pyodide');
         this.cb.onRunDone?.(msg.ok, msg.durationMs || 0, msg.traceback || '');
         break;
-      case 'repl_done':
-        this.isRunning = false;
-        this.cb.onStatus?.('ready', this.wasmVersion, 'pyodide');
-        break;
-      case 'pkg_progress':
-        this.cb.onPkgProgress?.(msg.text);
-        break;
-      case 'pkg_result':
-        if (msg.ok && msg.packageName) this.installedPackages.add(msg.packageName);
-        this.cb.onPkgResult?.(msg.packageName, msg.ok, msg.error);
-        break;
       case 'error':
-        if (this.localAvailable && this.engine === 'pyodide') {
-          this.cb.onSystem?.('Tarayıcı Python (CDN) yüklenemedi, yerel Python motoruna geçildi.\n');
-          this.setEngine('local');
+        if (!this.ready) {
+          this.fallbackToMainThread();
         } else {
+          this.isRunning = false;
           this.cb.onStatus?.('error');
-          this.cb.onStderr?.(`Pyodide başlatılamadı: ${msg.message}\n`);
+          this.cb.onStderr?.(`Pyodide hatası: ${msg.message}\n`);
         }
         break;
-    }
-  }
-
-  setEngine(engine) {
-    if (engine === 'local' && !this.localAvailable) return;
-    if (this.isRunning) this.stop();
-    this.engine = engine;
-    if (engine === 'local') {
-      this.cb.onStatus?.('ready', this.localVersion, 'local');
-    } else if (this.wasmReady) {
-      this.cb.onStatus?.('ready', this.wasmVersion, 'pyodide');
-    } else {
-      this.cb.onStatus?.('loading');
     }
   }
 
   isReady() {
-    return this.engine === 'local' ? this.localAvailable : this.wasmReady;
+    return this.ready;
   }
 
   async run(files, entryFile) {
-    if (this.isRunning) return;
+    if (this.isRunning || !this.ready) return;
     this.isRunning = true;
     this.cb.onStatus?.('running');
 
-    if (this.engine === 'local') {
-      await this.runLocal(files, entryFile);
-    } else {
-      if (!this.wasmReady) {
-        this.isRunning = false;
-        this.cb.onStatus?.('loading');
-        this.cb.onSystem?.('Python (WASM) hâlâ yükleniyor, lütfen birkaç saniye bekleyin…\n');
-        return;
-      }
+    if (this.mode === 'worker' && this.worker) {
       this.worker.postMessage({ type: 'run', files, entryFile });
+      return;
     }
+
+    await this.runOnMainThread(files, entryFile);
   }
 
-  async runLocal(files, entryFile) {
+  async runOnMainThread(files, entryFile) {
+    const pyodide = this.mainPyodide;
     const start = performance.now();
-    this.localAbort = new AbortController();
-    let tracebackAccum = '';
+    this.mainCancelFlag = false;
 
     try {
-      const response = await fetch('/api/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ files, entryFile }),
-        signal: this.localAbort.signal
-      });
-
-      if (!response.ok || !response.body) {
-        throw new Error(`Sunucu yanıtı başarısız (${response.status})`);
+      const FS = pyodide.FS;
+      try { FS.mkdir('/workspace'); } catch { /* exists */ }
+      for (const [name, content] of Object.entries(files)) {
+        FS.writeFile(`/workspace/${name.replace(/^\/+/, '')}`, content, { encoding: 'utf8' });
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let ok = true;
+      const combined = Object.entries(files)
+        .filter(([k]) => k.endsWith('.py'))
+        .map(([, v]) => v)
+        .join('\n');
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const parts = buffer.split('\n\n');
-        buffer = parts.pop() || '';
-
-        for (const chunk of parts) {
-          const line = chunk.trim();
-          if (!line.startsWith('data:')) continue;
-          const payload = JSON.parse(line.slice(5).trim());
-          switch (payload.type) {
-            case 'session':
-              this.localRunId = payload.runId;
-              break;
-            case 'stdout':
-              this.cb.onStdout?.(payload.text);
-              break;
-            case 'stderr':
-              tracebackAccum += payload.text;
-              this.cb.onStderr?.(payload.text);
-              break;
-            case 'stdin_request':
-              this.cb.onStdinRequest?.(payload.prompt || '');
-              break;
-            case 'plot':
-              this.cb.onPlot?.(payload.dataUrl, payload.title);
-              break;
-            case 'variables':
-              this.cb.onVariables?.(payload.items || []);
-              break;
-            case 'fs_sync':
-              this.cb.onFsSync?.(payload.files || {});
-              break;
-            case 'done':
-              ok = !!payload.ok;
-              break;
-          }
+      if (combined.trim()) {
+        try {
+          let notifiedLoading = false;
+          await pyodide.loadPackagesFromImports(combined, {
+            messageCallback: (msg) => {
+              if (msg && msg.startsWith('Loading ') && !notifiedLoading) {
+                notifiedLoading = true;
+                const label = combined.includes('matplotlib')
+                  ? '🎨 Grafik hazırlanıyor…\n'
+                  : '📦 Kütüphaneler hazırlanıyor…\n';
+                this.cb.onSystem?.(label);
+              }
+            }
+          });
+          pyodide.runPython('_pylab_patch_matplotlib()');
+        } catch {
+          // ignore unknown imports
         }
       }
 
+      // Let the browser paint before running Python
+      await new Promise((r) => setTimeout(r, 0));
+
+      const runFn = pyodide.globals.get('_pylab_run_file');
+      const resJson = await runFn(entryFile, JSON.stringify(Object.keys(files)));
+      runFn.destroy();
+
+      if (this.mainCancelFlag) return;
+      const result = JSON.parse(resJson);
       this.isRunning = false;
-      this.localRunId = null;
-      this.cb.onStatus?.('ready', this.localVersion, 'local');
-      this.cb.onRunDone?.(ok, performance.now() - start, tracebackAccum);
+      this.cb.onStatus?.('ready', '', 'pyodide');
+      this.cb.onRunDone?.(!!result.ok, performance.now() - start, result.traceback || '');
     } catch (err) {
+      if (this.mainCancelFlag) return;
       this.isRunning = false;
-      this.localRunId = null;
-      if (err.name !== 'AbortError') {
-        this.cb.onStderr?.(`Yerel çalıştırma hatası: ${err.message}\n`);
-      }
-      this.cb.onStatus?.('ready', this.localVersion, 'local');
-      this.cb.onRunDone?.(false, performance.now() - start, tracebackAccum);
+      this.cb.onStderr?.(`${err?.message || err}\n`);
+      this.cb.onStatus?.('ready', '', 'pyodide');
+      this.cb.onRunDone?.(false, performance.now() - start, '');
     }
   }
 
   async sendStdin(value) {
-    if (this.engine === 'local') {
-      if (!this.localRunId) return;
-      await fetch('/api/stdin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ runId: this.localRunId, text: value })
-      }).catch(() => {});
-      return;
-    }
-
-    // Primary universal path: resolve async input() Promise in Web Worker (no COOP/COEP needed)
-    if (this.worker) {
-      this.worker.postMessage({ type: 'stdin_reply', value });
-    }
-
-    // Secondary sync path if SharedArrayBuffer fallback is waiting
-    if (this.signalView && this.dataLenView && this.dataBytes) {
-      const encoded = new TextEncoder().encode(value);
-      const maxLen = this.dataBytes.length - 4;
-      const len = Math.min(encoded.length, maxLen);
-      this.dataLenView[0] = len;
-      this.dataBytes.set(encoded.subarray(0, len), 4);
-      Atomics.store(this.signalView, 0, 1);
-      Atomics.notify(this.signalView, 0, 1);
-    }
-  }
-
-  async evalRepl(code) {
-    if (this.isRunning || !code.trim()) return;
-    if (this.engine === 'local') {
-      this.isRunning = true;
-      this.cb.onStatus?.('running');
-      try {
-        const res = await fetch('/api/repl', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code })
-        });
-        const data = await res.json();
-        if (data.stdout) this.cb.onStdout?.(data.stdout);
-        if (data.stderr) this.cb.onStderr?.(data.stderr);
-        if (data.variables) this.cb.onVariables?.(data.variables);
-      } catch (err) {
-        this.cb.onStderr?.(`${err.message}\n`);
-      } finally {
-        this.isRunning = false;
-        this.cb.onStatus?.('ready', this.localVersion, 'local');
+    if (this.mode === 'main') {
+      if (this.mainPendingStdin) {
+        const { resolve } = this.mainPendingStdin;
+        this.mainPendingStdin = null;
+        resolve(value ?? '');
       }
       return;
     }
 
-    if (!this.wasmReady) {
-      this.cb.onSystem?.('Python (WASM) henüz yüklenmedi.\n');
-      return;
+    if (this.worker) {
+      this.worker.postMessage({ type: 'stdin_reply', value });
     }
-    this.isRunning = true;
-    this.cb.onStatus?.('running');
-    this.worker.postMessage({ type: 'repl', code });
-  }
-
-  installPackage(packageName) {
-    if (this.engine === 'local') {
-      this.cb.onPkgResult?.(packageName, false, 'Yerel modda paket kurulumu için terminalde pip kullanın.');
-      return;
-    }
-    if (!this.wasmReady) {
-      this.cb.onPkgResult?.(packageName, false, 'Pyodide henüz hazır değil.');
-      return;
-    }
-    this.worker.postMessage({ type: 'install_pkg', packageName });
   }
 
   stop() {
     if (!this.isRunning) return;
     this.isRunning = false;
 
-    if (this.engine === 'local') {
-      if (this.localRunId) {
-        fetch('/api/stop', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ runId: this.localRunId })
-        }).catch(() => {});
+    if (this.mode === 'main') {
+      this.mainCancelFlag = true;
+      if (this.mainPendingStdin) {
+        const { reject } = this.mainPendingStdin;
+        this.mainPendingStdin = null;
+        reject(new Error('__PYLAB_EOF__'));
       }
-      this.localAbort?.abort();
-      this.localRunId = null;
-      this.cb.onStatus?.('ready', this.localVersion, 'local');
+      this.cb.onStatus?.('ready', '', 'pyodide');
       this.cb.onStopped?.();
       return;
     }
 
-    // Terminate the Web Worker cleanly (kills infinite loops immediately!) and respawn it
     this.cb.onStopped?.();
     this.startPyodideWorker();
   }

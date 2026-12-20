@@ -1,6 +1,6 @@
-import { EXAMPLES } from './examples.js';
-import { createSimpleEditor } from './editor.js';
-import { PythonRunner } from './runner.js';
+import { EXAMPLES } from './examples.js?v=4';
+import { createSimpleEditor } from './editor.js?v=4';
+import { PythonRunner } from './runner.js?v=4';
 
 const STORAGE_CODE_KEY = 'pylab_kids_code_v2';
 const STORAGE_THEME_KEY = 'pylab_kids_theme_v2';
@@ -100,7 +100,7 @@ function updateStatus(status) {
     els.btnStop.classList.remove('hidden');
     els.btnStopOutput.classList.remove('hidden');
   } else {
-    els.statusText.textContent = 'Bağlantı hatası';
+    els.statusText.textContent = 'Tekrar dene';
     els.btnRun.disabled = true;
     els.btnRun.classList.remove('hidden');
     els.btnStop.classList.add('hidden');
@@ -295,6 +295,13 @@ function bootstrap() {
   });
   els.examplesModal.addEventListener('click', (e) => {
     if (e.target === els.examplesModal) els.examplesModal.classList.add('hidden');
+  });
+
+  // Hata durumunda durum hapına tıklayınca motoru yeniden dene
+  els.statusPill.addEventListener('click', () => {
+    if (els.statusPill.classList.contains('error')) {
+      runner?.init();
+    }
   });
 
   // Tema değiştir
