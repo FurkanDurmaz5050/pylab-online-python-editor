@@ -18,7 +18,7 @@ function detectLanguage(filename) {
   return map[ext] || 'plaintext';
 }
 
-function loadMonacoScript(timeoutMs = 10000) {
+function loadMonacoScript(timeoutMs = 25000) {
   return new Promise((resolve, reject) => {
     if (window.monaco && window.monaco.editor) {
       resolve(window.monaco);
@@ -48,7 +48,6 @@ function loadMonacoScript(timeoutMs = 10000) {
 
     const script = document.createElement('script');
     script.src = `${MONACO_BASE}/vs/loader.js`;
-    script.crossOrigin = 'anonymous';
     script.onload = () => {
       try {
         window.require.config({ paths: { vs: `${MONACO_BASE}/vs` } });
@@ -401,7 +400,7 @@ function createFallbackEditor(host, options) {
 
 export async function createCodeEditor(host, options) {
   try {
-    const monaco = await loadMonacoScript(10000);
+    const monaco = await loadMonacoScript(25000);
     defineCustomThemes(monaco);
     registerPythonCompletions(monaco, options.getFiles);
 

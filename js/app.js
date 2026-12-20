@@ -1089,8 +1089,7 @@ async function bootstrap() {
     }
   });
 
-  // Start editor & runtime in parallel
-  const runnerInit = runner.init();
+  // Load Monaco Editor first so CDN bandwidth isn't contended by Pyodide WASM download
   editor = await createCodeEditor(els.editorHost, {
     theme: state.theme,
     fontSize: state.fontSize,
@@ -1108,7 +1107,7 @@ async function bootstrap() {
   });
 
   editor.syncFiles(state.files, state.activeFile);
-  await runnerInit;
+  await runner.init();
 }
 
 bootstrap();

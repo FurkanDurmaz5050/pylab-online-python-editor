@@ -917,8 +917,10 @@ html, body {
   border-right: 1px solid var(--border);
   user-select: none;
   line-height: 1.6;
+  white-space: pre;
   overflow: hidden;
   min-width: 44px;
+  flex-shrink: 0;
 }
 
 .fallback-textarea {
