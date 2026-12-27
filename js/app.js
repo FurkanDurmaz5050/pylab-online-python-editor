@@ -1,15 +1,21 @@
-import { EXAMPLES } from './examples.js?v=4';
-import { createSimpleEditor } from './editor.js?v=4';
-import { PythonRunner } from './runner.js?v=4';
+import { EXAMPLES } from './examples.js?v=5';
+import { createSimpleEditor } from './editor.js?v=5';
+import { PythonRunner } from './runner.js?v=5';
+import { LiveSync, generateRoomCode, sanitizeRoomCode } from './live-sync.js?v=5';
 
 const STORAGE_CODE_KEY = 'pylab_kids_code_v2';
 const STORAGE_THEME_KEY = 'pylab_kids_theme_v2';
+const QRCODE_CDN = 'https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.min.js';
 
 const $ = (id) => document.getElementById(id);
 
 const els = {
+  studentModeChip: $('student-mode-chip'),
   statusPill: $('status-pill'),
   statusText: $('status-text'),
+  btnLive: $('btn-live'),
+  liveBtnDot: $('live-btn-dot'),
+  liveBtnText: $('live-btn-text'),
   btnExamples: $('btn-examples'),
   btnTheme: $('btn-theme'),
   iconMoon: $('icon-moon'),
@@ -20,6 +26,11 @@ const els = {
   outputDot: $('output-dot'),
   stage: $('stage'),
 
+  codeCard: $('code-card'),
+  codeCardTitle: $('code-card-title'),
+  liveTypingBadge: $('live-typing-badge'),
+  studentBanner: $('student-banner'),
+  studentBannerText: $('student-banner-text'),
   btnClearCode: $('btn-clear-code'),
   helperBar: $('helper-bar'),
   codeInput: $('code-input'),
@@ -42,6 +53,17 @@ const els = {
   stdinPromptLabel: $('stdin-prompt-label'),
   stdinInput: $('stdin-input'),
 
+  liveModal: $('live-modal'),
+  btnCloseLive: $('btn-close-live'),
+  liveModalStatus: $('live-modal-status'),
+  liveModalStatusText: $('live-modal-status-text'),
+  liveQr: $('live-qr'),
+  liveRoomCode: $('live-room-code'),
+  liveShareUrl: $('live-share-url'),
+  btnCopyLiveUrl: $('btn-copy-live-url'),
+  btnNewLiveRoom: $('btn-new-live-room'),
+  btnStopLive: $('btn-stop-live'),
+
   examplesModal: $('examples-modal'),
   btnCloseExamples: $('btn-close-examples'),
   examplesList: $('examples-list'),
@@ -49,7 +71,16 @@ const els = {
 
 let editor = null;
 let runner = null;
+let liveSync = null;
 let saveTimer = null;
+let typingBadgeTimer = null;
+let studentBannerTimer = null;
+let isApplyingRemote = false;
+let studentHasTyped = false;
+
+const urlParams = new URLSearchParams(window.location.search);
+const studentRoomParam = sanitizeRoomCode(urlParams.get('klavye') || urlParams.get('keyboard') || '');
+const isStudentMode = studentRoomParam.length >= 4;
 
 function isMobileView() {
   return window.innerWidth <= 820;
@@ -80,6 +111,17 @@ function setTheme(theme) {
 
 function updateStatus(status) {
   els.statusPill.className = `status-pill ${status}`;
+  if (isStudentMode) {
+    if (status === 'connected') {
+      els.statusText.textContent = 'Öğretmene Bağlı';
+      els.statusPill.className = 'status-pill ready';
+    } else {
+      els.statusText.textContent = 'Bağlanıyor…';
+      els.statusPill.className = 'status-pill loading';
+    }
+    return;
+  }
+
   if (status === 'loading') {
     els.statusText.textContent = 'Hazırlanıyor…';
     els.btnRun.disabled = true;
@@ -143,7 +185,6 @@ function appendPlot(dataUrl, title) {
   els.outputBody.scrollTop = els.outputBody.scrollHeight;
 }
 
-// Çocuklar için anlaşılır Türkçe hata ipuçları
 function buildFriendlyTip(tb) {
   if (!tb) return '';
   if (tb.includes('IndentationError')) {
@@ -168,7 +209,7 @@ function buildFriendlyTip(tb) {
 }
 
 function runCode() {
-  if (!runner || !runner.isReady() || runner.isRunning) return;
+  if (isStudentMode || !runner || !runner.isReady() || runner.isRunning) return;
   const code = editor.getValue();
   clearOutput();
 
@@ -182,6 +223,7 @@ function runCode() {
     setMobileView('output');
   }
 
+  liveSync?.notifyTeacherRan();
   runner.run({ 'main.py': code }, 'main.py');
 }
 
@@ -201,6 +243,7 @@ function renderExamples() {
     btn.addEventListener('click', () => {
       editor.setValue(ex.code);
       saveCode(ex.code);
+      liveSync?.sendCode(ex.code);
       clearOutput();
       els.examplesModal.classList.add('hidden');
       if (isMobileView()) setMobileView('code');
@@ -211,6 +254,7 @@ function renderExamples() {
 }
 
 function saveCode(code) {
+  if (isStudentMode) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
@@ -219,6 +263,167 @@ function saveCode(code) {
       // ignore
     }
   }, 250);
+}
+
+// --- Canlı Klavye (Öğretmen <-> Öğrenci) ---
+
+function buildStudentShareUrl(roomCode) {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return `${base}?klavye=${roomCode}`;
+}
+
+async function renderQrCode(url) {
+  els.liveQr.innerHTML = '<span style="font-size:12px;color:#64748b">QR hazırlanıyor…</span>';
+  try {
+    if (typeof window.qrcode !== 'function') {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = QRCODE_CDN;
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.appendChild(script);
+      });
+    }
+    const qr = window.qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    els.liveQr.innerHTML = qr.createSvgTag({ scalable: true, margin: 1 });
+  } catch {
+    els.liveQr.innerHTML = '<span style="font-size:12px;color:#64748b">Linki kopyalayabilirsiniz</span>';
+  }
+}
+
+function updateTeacherLiveUi(status) {
+  els.btnLive.classList.remove('waiting', 'connected');
+  els.codeCard.classList.remove('live-connected');
+
+  if (!liveSync) {
+    els.liveBtnDot.textContent = '📡';
+    els.liveBtnText.textContent = 'Canlı Klavye';
+    els.liveTypingBadge.classList.add('hidden');
+    return;
+  }
+
+  if (status === 'connected') {
+    els.btnLive.classList.add('connected');
+    els.codeCard.classList.add('live-connected');
+    els.liveBtnDot.textContent = '🟢';
+    els.liveBtnText.textContent = 'Öğrenci Bağlı';
+    els.liveModalStatus.className = 'live-status-card connected';
+    els.liveModalStatusText.textContent = 'Öğrenci bağlandı! Yazdıkları anlık editörüne geliyor.';
+  } else {
+    els.btnLive.classList.add('waiting');
+    els.liveBtnDot.textContent = '🟡';
+    els.liveBtnText.textContent = 'Bekleniyor…';
+    els.liveModalStatus.className = 'live-status-card waiting';
+    els.liveModalStatusText.textContent = 'Öğrenci bağlantısı bekleniyor…';
+  }
+}
+
+function showStudentTypingPulse() {
+  els.liveTypingBadge.classList.remove('hidden');
+  clearTimeout(typingBadgeTimer);
+  typingBadgeTimer = setTimeout(() => {
+    els.liveTypingBadge.classList.add('hidden');
+  }, 1500);
+}
+
+function startTeacherLiveSession(forceNew = false) {
+  if (liveSync && !forceNew) {
+    els.liveModal.classList.remove('hidden');
+    return;
+  }
+
+  if (liveSync) {
+    liveSync.destroy();
+    liveSync = null;
+  }
+
+  const roomCode = generateRoomCode(8);
+  const shareUrl = buildStudentShareUrl(roomCode);
+  els.liveRoomCode.textContent = roomCode;
+  els.liveShareUrl.value = shareUrl;
+  els.btnCopyLiveUrl.textContent = 'Kopyala';
+  els.btnCopyLiveUrl.classList.remove('copied');
+
+  renderQrCode(shareUrl);
+
+  liveSync = new LiveSync({
+    role: 'teacher',
+    roomCode,
+    getCode: () => editor.getValue(),
+    onStatus: (status) => updateTeacherLiveUi(status),
+    onRemoteCode: (remoteCode, fromStudent) => {
+      if (fromStudent && !els.liveModal.classList.contains('hidden')) {
+        els.liveModal.classList.add('hidden');
+      }
+      if (editor.getValue() === remoteCode) return;
+      isApplyingRemote = true;
+      try {
+        editor.setValue(remoteCode);
+      } finally {
+        isApplyingRemote = false;
+      }
+      saveCode(remoteCode);
+      if (fromStudent) showStudentTypingPulse();
+    }
+  });
+
+  updateTeacherLiveUi('waiting');
+  liveSync.start();
+  els.liveModal.classList.remove('hidden');
+}
+
+function stopTeacherLiveSession() {
+  if (liveSync) {
+    liveSync.destroy();
+    liveSync = null;
+  }
+  updateTeacherLiveUi('off');
+  els.liveModal.classList.add('hidden');
+}
+
+function startStudentLiveMode(roomCode) {
+  document.body.classList.add('student-mode');
+  document.title = 'PyLab — Canlı Klavye';
+  els.studentModeChip.classList.remove('hidden');
+  els.studentBanner.classList.remove('hidden');
+  els.codeCardTitle.textContent = `Klavyen (${roomCode})`;
+  updateStatus('connecting');
+
+  liveSync = new LiveSync({
+    role: 'student',
+    roomCode,
+    getCode: () => editor.getValue(),
+    onStatus: (status) => updateStatus(status),
+    onRemoteCode: (remoteCode, meta) => {
+      // If student already started typing before teacher's welcome arrived, send student's code to teacher instead
+      if (meta?.isWelcome && studentHasTyped) {
+        liveSync?.sendCode(editor.getValue());
+        return;
+      }
+      if (editor.getValue() === remoteCode) return;
+      isApplyingRemote = true;
+      try {
+        editor.setValue(remoteCode);
+      } finally {
+        isApplyingRemote = false;
+      }
+    },
+    onRemoteRan: () => {
+      els.studentBannerText.textContent = '▶ Öğretmen kodunu çalıştırdı! 🎉';
+      els.studentBanner.classList.add('ran-flash');
+      clearTimeout(studentBannerTimer);
+      studentBannerTimer = setTimeout(() => {
+        els.studentBanner.classList.remove('ran-flash');
+        els.studentBannerText.textContent = 'Yazdıkların anlık olarak öğretmenin Python editöründe görünür ✨';
+      }, 3000);
+    }
+  });
+
+  liveSync.start();
+  setTimeout(() => editor.focus(), 100);
 }
 
 function bootstrap() {
@@ -237,21 +442,30 @@ function bootstrap() {
     textarea: els.codeInput,
     highlightEl: els.codeHighlight,
     lineNumbersEl: els.lineNumbers,
-    onChange: (val) => saveCode(val),
+    onChange: (val) => {
+      if (isApplyingRemote) return;
+      if (isStudentMode) studentHasTyped = true;
+      saveCode(val);
+      liveSync?.sendCode(val);
+    },
     onRunShortcut: () => runCode(),
   });
 
-  let initialCode = EXAMPLES[0].code;
-  try {
-    const saved = localStorage.getItem(STORAGE_CODE_KEY);
-    if (saved !== null && saved.trim().length > 0) {
-      initialCode = saved;
+  if (isStudentMode) {
+    editor.setValue('');
+  } else {
+    let initialCode = EXAMPLES[0].code;
+    try {
+      const saved = localStorage.getItem(STORAGE_CODE_KEY);
+      if (saved !== null && saved.trim().length > 0) {
+        initialCode = saved;
+      }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
+    editor.setValue(initialCode);
+    renderExamples();
   }
-  editor.setValue(initialCode);
-  renderExamples();
 
   // Hızlı dokunmatik yardımcı tuşlar (klavyeyi kapatmadan ekler)
   els.helperBar.querySelectorAll('.helper-chip').forEach((chip) => {
@@ -265,6 +479,27 @@ function bootstrap() {
     });
   });
 
+  // Temizle butonu
+  els.btnClearCode.addEventListener('click', () => {
+    editor.setValue('');
+    saveCode('');
+    if (isStudentMode) studentHasTyped = true;
+    liveSync?.sendCode('');
+    editor.focus();
+  });
+
+  // Tema değiştir
+  els.btnTheme.addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+  });
+
+  // Öğrenci otomatik Canlı Klavye modundaysa Pyodide indirmeden anında bağlan!
+  if (isStudentMode) {
+    startStudentLiveMode(studentRoomParam);
+    return;
+  }
+
   // Mobil sekme geçişleri
   els.tabCode.addEventListener('click', () => setMobileView('code'));
   els.tabOutput.addEventListener('click', () => setMobileView('output'));
@@ -277,14 +512,31 @@ function bootstrap() {
   els.btnRun.addEventListener('click', runCode);
   els.btnStop.addEventListener('click', () => runner?.stop());
   els.btnStopOutput.addEventListener('click', () => runner?.stop());
-
-  els.btnClearCode.addEventListener('click', () => {
-    editor.setValue('');
-    saveCode('');
-    editor.focus();
-  });
-
   els.btnClearOutput.addEventListener('click', clearOutput);
+
+  // Canlı Klavye penceresi
+  els.btnLive.addEventListener('click', () => startTeacherLiveSession(false));
+  els.btnCloseLive.addEventListener('click', () => els.liveModal.classList.add('hidden'));
+  els.liveModal.addEventListener('click', (e) => {
+    if (e.target === els.liveModal) els.liveModal.classList.add('hidden');
+  });
+  els.btnNewLiveRoom.addEventListener('click', () => startTeacherLiveSession(true));
+  els.btnStopLive.addEventListener('click', stopTeacherLiveSession);
+  els.btnCopyLiveUrl.addEventListener('click', async () => {
+    const url = els.liveShareUrl.value;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      els.liveShareUrl.select();
+      document.execCommand('copy');
+    }
+    els.btnCopyLiveUrl.textContent = '✓ Kopyalandı';
+    els.btnCopyLiveUrl.classList.add('copied');
+    setTimeout(() => {
+      els.btnCopyLiveUrl.textContent = 'Kopyala';
+      els.btnCopyLiveUrl.classList.remove('copied');
+    }, 2000);
+  });
 
   // Örnekler penceresi
   els.btnExamples.addEventListener('click', () => {
@@ -304,12 +556,6 @@ function bootstrap() {
     }
   });
 
-  // Tema değiştir
-  els.btnTheme.addEventListener('click', () => {
-    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-  });
-
   // Etkileşimli input() gönderme
   els.stdinForm.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -323,10 +569,11 @@ function bootstrap() {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       els.examplesModal.classList.add('hidden');
+      els.liveModal.classList.add('hidden');
     }
   });
 
-  // Python motorunu (Pyodide WASM) başlat
+  // Python motorunu (Pyodide v0.26.4) başlat
   runner = new PythonRunner({
     onStatus: (status) => updateStatus(status),
     onStdout: (text) => appendOutput('stdout', text),

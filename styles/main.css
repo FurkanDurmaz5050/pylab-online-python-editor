@@ -146,6 +146,247 @@ html, body {
   letter-spacing: -0.02em;
 }
 
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.live-btn.waiting {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.live-btn.connected {
+  border-color: var(--green);
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--green-dark);
+}
+
+[data-theme="dark"] .live-btn.connected {
+  color: #34d399;
+}
+
+.typing-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--green-dark);
+  font-size: 12px;
+  font-weight: 800;
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+[data-theme="dark"] .typing-badge {
+  color: #34d399;
+}
+
+.code-card.live-connected {
+  border-color: var(--green);
+}
+
+.student-banner {
+  padding: 10px 14px;
+  background: var(--blue-soft);
+  border-bottom: 1px solid var(--border);
+  color: var(--blue);
+  font-size: 13.5px;
+  font-weight: 700;
+  text-align: center;
+  transition: background 180ms ease, color 180ms ease;
+}
+
+.student-banner.ran-flash {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--green-dark);
+}
+
+[data-theme="dark"] .student-banner.ran-flash {
+  color: #34d399;
+}
+
+/* Öğrenci Otomatik Canlı Klavye Modu (Tam ekran klavye deneyimi) */
+body.student-mode .mobile-tabs,
+body.student-mode .output-card,
+body.student-mode #btn-examples,
+body.student-mode #btn-live,
+body.student-mode #action-bar {
+  display: none !important;
+}
+
+body.student-mode .stage {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.student-mode .code-card {
+  display: flex !important;
+}
+
+/* Canlı Klavye Modal İçeriği */
+.live-sheet-body {
+  padding: 16px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+}
+
+.live-status-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 800;
+  background: var(--amber-soft);
+  color: var(--text-main);
+}
+
+.live-status-card.waiting .status-dot {
+  background: var(--amber);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.live-status-card.connected {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--green-dark);
+}
+
+[data-theme="dark"] .live-status-card.connected {
+  color: #34d399;
+}
+
+.live-status-card.connected .status-dot {
+  background: var(--green);
+  animation: none;
+}
+
+.live-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.live-qr {
+  width: 176px;
+  height: 176px;
+  padding: 10px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.live-qr svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.live-code-tag {
+  font-size: 13.5px;
+  color: var(--text-sub);
+  font-weight: 700;
+}
+
+.live-code-tag strong {
+  font-family: var(--font-code);
+  color: var(--text-main);
+  letter-spacing: 0.08em;
+}
+
+.live-link-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.live-link-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-sub);
+}
+
+.live-link-row {
+  display: flex;
+  gap: 8px;
+}
+
+.live-url-input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-output);
+  color: var(--text-main);
+  font-family: var(--font-code);
+  font-size: 13px;
+  outline: none;
+}
+
+.live-copy-btn {
+  height: 42px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 11px;
+  background: var(--blue);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 90ms ease, background 140ms ease;
+}
+
+.live-copy-btn.copied {
+  background: var(--green);
+}
+
+.live-footer-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.live-secondary-btn,
+.live-danger-btn {
+  flex: 1;
+  height: 40px;
+  border-radius: 11px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.live-secondary-btn {
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-soft);
+  color: var(--text-main);
+}
+
+.live-danger-btn {
+  border: none;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
 .topbar-actions {
   display: flex;
   align-items: center;
@@ -875,6 +1116,15 @@ html, body {
     max-width: 100%;
     border-radius: 22px 22px 0 0;
     padding-bottom: env(safe-area-inset-bottom, 8px);
+  }
+}
+
+@media (max-width: 520px) {
+  #live-btn-text {
+    display: none;
+  }
+  .live-btn {
+    padding: 0 10px;
   }
 }
 

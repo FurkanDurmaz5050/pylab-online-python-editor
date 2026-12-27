@@ -6,11 +6,11 @@
   <title>PyLab — Kolay Python Editörü</title>
   <meta name="description" content="Herkesin ve öğrencilerin telefon veya bilgisayardan kolayca Python yazıp çalıştırabileceği sade online editör." />
   <meta name="theme-color" content="#f5f7fb" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232563eb'/%3E%3Cpath d='M15.8 6c-3.9 0-3.7 1.7-3.7 1.7v1.8h3.8v.6h-5.3S7 9.8 7 13.7s2.3 3.8 2.3 3.8h1.4v-1.9s-.1-2.3 2.2-2.3h3.9s2.1 0 2.1-2V8s.3-2-3.1-2zm-2 1.2a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5z' fill='%23ffffff'/%3E%3Cpath d='M16.2 26c3.9 0 3.7-1.7 3.7-1.7v-1.8h-3.8v-.6h5.3s3.6.3 3.6-3.6-2.3-3.8-2.3-3.8h-1.4v1.9s.1 2.3-2.2 2.3h-3.9s-2.1 0-2.1 2V24s-.3 2 3.1 2zm2-1.2a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5z' fill='%23fde047'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232563eb'/%3E%3Cpath d='M15.8 6c-3.9 0-3.7 1.7-3.7 1.7v1.8h3.8v.6h-5.3S7 9.8 7 13.7s2.3 3.8 2.3 3.8h1.4v-1.9s-.1-2.3 2.2-2.3h3.9s2.1 0 2.1-2V8s.3-2-3.1-2zm-2 1.2a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5z' fill='%23ffffff'/%3E%3Cpath d='M16.2 26c3.9 0 3.7-1.7 3.7-1.7v-1.8h-3.8v-.6h5.3s3.6.3 3.6-3.6-2.3-3.8-2.3-3.8h-1.4v1.9s.1 2.3-2.2 2.3h-3.9s-2.1 0-2.1 2V24s-.3 2 3.1 2zm2-1.2a.75.75 0 1 1 0-1.5.75.75 0 0 1 0-1.5z' fill='%23fde047'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles/main.css?v=4" />
+  <link rel="stylesheet" href="styles/main.css?v=5" />
   <script>
     // Clean up any legacy COI service worker from older visits (especially on Safari)
     if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
@@ -39,6 +39,7 @@
           </svg>
         </span>
         <span class="brand-name">PyLab</span>
+        <span id="student-mode-chip" class="mode-chip hidden">⌨️ Canlı Klavye</span>
       </div>
 
       <div class="topbar-actions">
@@ -46,6 +47,11 @@
           <span class="status-dot"></span>
           <span id="status-text">Hazırlanıyor…</span>
         </div>
+
+        <button id="btn-live" class="pill-btn live-btn" type="button" title="Öğrenci klavyesini canlı bağla">
+          <span class="live-btn-dot" id="live-btn-dot" aria-hidden="true">📡</span>
+          <span id="live-btn-text">Canlı Klavye</span>
+        </button>
 
         <button id="btn-examples" class="pill-btn" type="button">
           <span aria-hidden="true">✨</span>
@@ -75,13 +81,19 @@
     <!-- Ana İçerik: Sol Kod Kartı + Sağ Sonuç Kartı -->
     <main class="stage" id="stage" data-view="code">
       <!-- Kod Yazma Kartı -->
-      <section class="card code-card" aria-label="Kod alanı">
+      <section class="card code-card" id="code-card" aria-label="Kod alanı">
         <div class="card-head">
           <div class="card-title">
             <span class="title-dot blue"></span>
-            <span>Kodun</span>
+            <span id="code-card-title">Kodun</span>
+            <span id="live-typing-badge" class="typing-badge hidden">⌨️ Öğrenci yazıyor…</span>
           </div>
           <button id="btn-clear-code" class="text-btn" type="button">Temizle</button>
+        </div>
+
+        <!-- Öğrenci Canlı Klavye bilgi şeridi (yalnızca ?klavye= modunda görünür) -->
+        <div id="student-banner" class="student-banner hidden">
+          <span id="student-banner-text">Yazdıkların anlık olarak öğretmenin Python editöründe görünür ✨</span>
         </div>
 
         <!-- Telefon ve başlangıç dostu tek dokunuşlu yardımcı tuşlar -->
@@ -115,7 +127,7 @@
         </div>
 
         <!-- Büyük, net Çalıştır / Durdur çubuğu -->
-        <div class="action-bar">
+        <div class="action-bar" id="action-bar">
           <button id="btn-run" class="run-btn" type="button" disabled>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
             <span id="run-btn-label">Çalıştır</span>
@@ -164,6 +176,45 @@
     </main>
   </div>
 
+  <!-- Öğretmen Canlı Klavye Bağlantı Penceresi -->
+  <div class="sheet-backdrop hidden" id="live-modal" role="dialog" aria-modal="true" aria-labelledby="live-modal-title">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div>
+          <h2 id="live-modal-title">📡 Canlı Klavye Bağla</h2>
+          <p class="sheet-sub">Öğrencin bu linki açınca yazdıkları anlık editörüne gelir</p>
+        </div>
+        <button id="btn-close-live" class="icon-circle" type="button" aria-label="Kapat">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="live-sheet-body">
+        <div id="live-modal-status" class="live-status-card waiting">
+          <span class="status-dot"></span>
+          <span id="live-modal-status-text">Öğrenci bağlantısı bekleniyor…</span>
+        </div>
+
+        <div class="live-qr-wrap">
+          <div id="live-qr" class="live-qr" aria-label="Öğrenci bağlantı QR kodu"></div>
+          <div class="live-code-tag">Oda Kodu: <strong id="live-room-code">--------</strong></div>
+        </div>
+
+        <div class="live-link-box">
+          <label class="live-link-label" for="live-share-url">Öğrenci Bağlantısı (otomatik klavye modu)</label>
+          <div class="live-link-row">
+            <input type="text" id="live-share-url" class="live-url-input" readonly />
+            <button id="btn-copy-live-url" class="live-copy-btn" type="button">Kopyala</button>
+          </div>
+        </div>
+
+        <div class="live-footer-actions">
+          <button id="btn-new-live-room" class="live-secondary-btn" type="button">Yeni Link</button>
+          <button id="btn-stop-live" class="live-danger-btn" type="button">Bağlantıyı Kapat</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Örnekler Penceresi (Dokunmatik dostu alt/orta kart) -->
   <div class="sheet-backdrop hidden" id="examples-modal" role="dialog" aria-modal="true" aria-labelledby="examples-title">
     <div class="sheet">
@@ -180,6 +231,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>
